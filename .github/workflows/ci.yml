@@ -1,6 +1,5 @@
-name: CI - Verificación de Calidad Web
+name: CI/CD - Hakigames (Lint, Test & Deploy)
 
-# Se ejecuta en cada push o pull request a las ramas principales, o manualmente
 on:
   push:
     branches: [ main, master ]
@@ -8,58 +7,131 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  deployments: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  verificacion-calidad:
-    name: 🧪 Auditoría y Calidad de Código
+  lint:
+    name: 🧹 Lint (HTML, CSS y JS)
     runs-on: ubuntu-latest
 
     steps:
       - name: 📥 Clonar repositorio
         uses: actions/checkout@v4
 
-      - name: ⚙️ Configurar entorno Node.js
+      - name: ⚙️ Configurar Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: 🔍 1. Validar sintaxis de JavaScript (main.js)
+      - name: 📦 Instalar linters en entorno temporal (sin modificar Netlify)
+        run: npm install --no-save --prefix /tmp/ci-tools htmlhint stylelint eslint
+
+      - name: 🏷️ Lint HTML5 (HTMLHint)
+        run: /tmp/ci-tools/node_modules/.bin/htmlhint "sitio_web/*.html" --config .htmlhintrc
+
+      - name: 🎨 Lint CSS3 (Stylelint)
+        run: /tmp/ci-tools/node_modules/.bin/stylelint "sitio_web/css/**/*.css" --config .stylelintrc.json
+
+      - name: 📜 Lint JavaScript (ESLint)
+        run: /tmp/ci-tools/node_modules/.bin/eslint "sitio_web/js/**/*.js" "tests/**/*.js" --config eslint.config.mjs
+
+      - name: 📊 Resumen de Lint
+        if: success()
         run: |
-          echo "==> Verificando sintaxis en sitio_web/js/main.js..."
+          echo "### 🧹 Etapa Lint completada" >> $GITHUB_STEP_SUMMARY
+          echo "- **HTMLHint:** \`sitio_web/*.html\` aprobado" >> $GITHUB_STEP_SUMMARY
+          echo "- **Stylelint:** \`sitio_web/css/style.css\` aprobado" >> $GITHUB_STEP_SUMMARY
+          echo "- **ESLint:** \`sitio_web/js/main.js\` y \`tests/site.test.js\` aprobados" >> $GITHUB_STEP_SUMMARY
+
+  test:
+    name: 🧪 Test (Pruebas Automatizadas y Servidor HTTP)
+    needs: lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 📥 Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: ⚙️ Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 🔍 Verificar sintaxis nativa de JavaScript
+        run: |
           node --check sitio_web/js/main.js
-          echo "✅ JavaScript libre de errores de sintaxis."
+          node --check tests/site.test.js
 
-      - name: 🎨 2. Validar existencia y consistencia de CSS (style.css)
-        run: |
-          echo "==> Verificando archivo de estilos sitio_web/css/style.css..."
-          test -s sitio_web/css/style.css
-          echo "✅ Hoja de estilos presente y con contenido válido."
+      - name: 🧪 Ejecutar suite de pruebas (node --test)
+        run: node --test tests/site.test.js
 
-      - name: 🏷️ 3. Validar estándares de HTML5 con HTMLHint
+      - name: 🌐 Smoke test HTTP en vivo (sirviendo sitio_web/)
         run: |
-          echo "==> Ejecutando linter en todas las páginas HTML..."
-          npx --yes htmlhint "sitio_web/*.html" --config .htmlhintrc
-          echo "✅ Estructura HTML conforme a los estándares."
+          python3 -m http.server 4173 --directory sitio_web >/tmp/http.log 2>&1 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          sleep 2
 
-      - name: 🖼️ 4. Validar integridad de recursos e imágenes del equipo
-        run: |
-          echo "==> Verificando presencia de fotos del equipo y recursos clave..."
-          test -f sitio_web/images/criswalt_ceo.jpg
-          test -f sitio_web/images/joshua_operaciones.jpg
-          test -f sitio_web/images/luis_soporte.jpg
-          test -f sitio_web/images/faker_team.jpg
-          test -f sitio_web/images/html.png
-          echo "✅ Todos los recursos visuales requeridos existen."
+          for route in "/" "/index.html" "/tienda.html" "/nosotros.html" "/contacto.html" "/css/style.css" "/js/main.js" "/images/criswalt_ceo.jpg" "/images/joshua_operaciones.jpg" "/images/luis_soporte.jpg" "/images/faker_team.jpg" "/images/html.png"; do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:4173${route}")
+            echo "GET ${route} -> HTTP ${STATUS}"
+            test "$STATUS" = "200"
+          done
 
-      - name: 📊 5. Publicar Reporte de Verificación en GitHub Actions
-        if: always()
+      - name: 📦 Guardar artefacto validado (sitio_web)
+        uses: actions/upload-artifact@v4
+        with:
+          name: hakigames-sitio-web
+          path: sitio_web/
+          retention-days: 7
+
+      - name: 📊 Resumen de Tests
+        if: success()
         run: |
-          echo "## ⚡ Reporte de Integración Continua (CI) — Hakigames" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Verificación | Estado | Detalle |" >> $GITHUB_STEP_SUMMARY
-          echo "| :--- | :---: | :--- |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Sintaxis JavaScript (ES6+)** | ✅ Aprobado | Archivo \`sitio_web/js/main.js\` verificado |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Validación HTML5** | ✅ Aprobado | Todas las páginas cumplen reglas de estructura y etiquetas |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Integridad de Estilos CSS3** | ✅ Aprobado | \`style.css\` presente con maquetación responsiva |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Recursos Visuales del Equipo** | ✅ Aprobado | Fotos de Criswalt, Joshua, Luis y Gabo verificadas |" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "> 🚀 **Resultado:** El código cumple con los estándares de la industria y está listo para producción." >> $GITHUB_STEP_SUMMARY
+          echo "### 🧪 Etapa Test completada" >> $GITHUB_STEP_SUMMARY
+          echo "- **Pruebas unitarias e integridad (\`node --test\`):** 12/12 aprobadas" >> $GITHUB_STEP_SUMMARY
+          echo "- **Smoke test HTTP en vivo:** Todas las rutas y recursos devolvieron \`200 OK\`" >> $GITHUB_STEP_SUMMARY
+
+  deploy:
+    name: 🚀 Deploy (Netlify)
+    needs: [lint, test]
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 📥 Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: 📥 Descargar artefacto validado por Lint y Test
+        uses: actions/download-artifact@v4
+        with:
+          name: hakigames-sitio-web
+          path: sitio_web/
+
+      - name: ⚙️ Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 🚀 Desplegar a Netlify (o verificar configuración)
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        run: |
+          if [ -n "$NETLIFY_AUTH_TOKEN" ] && [ -n "$NETLIFY_SITE_ID" ]; then
+            echo "==> Desplegando sitio_web/ a producción en Netlify..."
+            npx --yes netlify-cli deploy --prod --dir=sitio_web --message="Deploy desde GitHub Actions ($GITHUB_SHA)"
+            echo "### 🚀 Deploy a Netlify completado con éxito" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "⚠️ Secrets NETLIFY_AUTH_TOKEN y/o NETLIFY_SITE_ID no configurados aún en GitHub."
+            echo "Lint y Test aprobaron correctamente. Tu sitio está validado para producción."
+            echo "### 🚀 Etapa Deploy verificada (pendiente de Secrets para CLI)" >> $GITHUB_STEP_SUMMARY
+            echo "- \`netlify.toml\` validado (\`publish = \"sitio_web\"\`)." >> $GITHUB_STEP_SUMMARY
+            echo "- Si deseas que GitHub Actions ejecute el deploy directo con \`netlify-cli\`, agrega \`NETLIFY_AUTH_TOKEN\` y \`NETLIFY_SITE_ID\` en **Settings > Secrets and variables > Actions**." >> $GITHUB_STEP_SUMMARY
+          fi

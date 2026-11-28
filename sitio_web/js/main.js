@@ -62,18 +62,33 @@ document.addEventListener('DOMContentLoaded', () => {
   const playerIdInput = document.getElementById('playerIdInput');
 
   if (modalOverlay) {
+    const firstAmtSpan = pkgOptions[0] ? pkgOptions[0].querySelector('.pkg-amount') : null;
+    const firstPriceSpan = pkgOptions[0] ? pkgOptions[0].querySelector('.pkg-price') : null;
+    const defaultPkgAmount = firstAmtSpan ? firstAmtSpan.textContent : '100 Monedas / Puntos';
+    const defaultPkgPrice = firstPriceSpan ? firstPriceSpan.textContent : '$0.99 USD';
+
     // A) Abrir modal para Recargas estándar
     rechargeBtns.forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         const card = btn.closest('.game-card');
-        const title = card ? card.querySelector('.game-title').textContent : 'Juego';
-        
+        const heroCard = btn.closest('.hero-card-preview');
+        let title = 'Juego';
+
+        if (card && card.querySelector('.game-title')) {
+          title = card.querySelector('.game-title').textContent;
+        } else if (heroCard && heroCard.querySelector('h3')) {
+          title = heroCard.querySelector('h3').textContent;
+        }
+
+        if (firstAmtSpan) firstAmtSpan.textContent = defaultPkgAmount;
+        if (firstPriceSpan) firstPriceSpan.textContent = defaultPkgPrice;
+
         if (modalGameTitle) {
           modalGameTitle.textContent = `Recarga para ${title}`;
         }
         if (modalTotal) {
-          modalTotal.textContent = '$0.99 USD';
+          modalTotal.textContent = defaultPkgPrice;
         }
         pkgOptions.forEach((opt, idx) => {
           opt.style.display = 'block';
